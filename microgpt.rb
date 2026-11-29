@@ -14,14 +14,14 @@ class Tokenizer
 end
 
 class Value
+  attr_reader :children, :local_grads, :grad
+
   def initialize(data, children = [], local_grads = [])
     @data = data
     @grad = 0
     @children = children
     @local_grads = local_grads
   end
-
-  private
 
   def +(other)
     other = Value.new(other) unless other.is_a?(Value)
@@ -40,5 +40,24 @@ class Value
 
   def log
     Value.new(Math.log(@data), [self], [1 / @data])
+  end
+
+  def backpropagation
+    topo = []
+    visited = Set.new
+    topological_order = lambda do |value|
+      visited.add(value) unless visited.include?(value)
+      value.children do |child|
+        topological_order(child)
+      end
+    end
+
+    topological_order(self)
+    @grad += 1
+    topo.reversed.each do |value|
+      value.children.zip(value.local_grads) do |child, local_grad|
+        child.grad += local_grad * value.grad
+      end
+    end
   end
 end
