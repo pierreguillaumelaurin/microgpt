@@ -9,7 +9,7 @@ class Tokenizer
   end
 
   def vocab_size
-    @uniq_chars.length
+    @uniq_chars.length + 1 # 1 for bos
   end
 end
 
@@ -40,6 +40,14 @@ class Value
 
   def log
     Value.new(Math.log(@data), [self], [1 / @data])
+  end
+
+  def exp
+    Value.new(Math.exp(@data), [self], [Math.exp(@data)])
+  end
+
+  def relu
+    Value.new([0, @data].max, [self], @data.positive? ? 1.0 : 0.0)
   end
 
   def backpropagation
