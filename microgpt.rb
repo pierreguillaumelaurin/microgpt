@@ -14,7 +14,8 @@ class Tokenizer
 end
 
 class Value
-  attr_reader :children, :local_grads, :grad
+  attr_reader :children, :data, :local_grads
+  attr_accessor :grad
 
   def initialize(data, children = [], local_grads = [])
     @data = data
@@ -47,25 +48,59 @@ class Value
   end
 
   def relu
-    Value.new([0, @data].max, [self], @data.positive? ? 1.0 : 0.0)
+    Value.new([0, @data].max, [self], [@data.positive? ? 1.0 : 0.0])
   end
 
-  def backpropagation
+  def backwards
     topo = []
     visited = Set.new
     topological_order = lambda do |value|
-      visited.add(value) unless visited.include?(value)
-      value.children do |child|
-        topological_order(child)
-      end
+      next unless visited.add?(value)
+
+      value.children.each { |child| topological_order.call(child) }
+      topo << value
     end
 
-    topological_order(self)
-    @grad += 1
-    topo.reversed.each do |value|
+    topological_order.call(self)
+    @grad = 1
+
+    topo.reverse_each do |value|
       value.children.zip(value.local_grads) do |child, local_grad|
         child.grad += local_grad * value.grad
       end
     end
+  end
+
+  def inspect
+    "Value(data=#{@data}, grad=#{grad})"
+  end
+end
+
+a = Value.new(2.0)
+b = Value.new(3.0)
+c = a * b
+L = c + a
+
+L.backwards
+p a
+p b
+
+def matrix(n_output_features, n_input_features, random:, standard_deviation: 0.8)
+  Array.new(n_output_features) do
+    Array.new(n_input_features) { Value.new(random.gauss(0.0, standard_deviation)) }
+  end
+end
+
+class Model
+  def initialize(tokenizer:, n_layer: 1, n_embed: 16, block_size: 16, n_head: 4)
+    @n_layer = n_layer
+    @n_embed = n_embed
+    @block_size = block_size
+    @n_head = n_head
+
+    @head_dim = @n_embed / @n_head
+    @wte = matrix(tokenizer, @n_embed) # token embedding table
+    @wpe = matrix(@block_size, @n_embed) # position embedding table
+    @lm_head = matrix(@vocab_size, @n_embed) # project hidden state to next token logits
   end
 end
