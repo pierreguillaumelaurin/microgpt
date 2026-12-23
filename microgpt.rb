@@ -33,9 +33,16 @@ class Value
     Value.new(@data * other.data, [self, other], [other.data, @data])
   end
 
+  def -(other)
+    self + (other * -1)
+  end
+
+  def /(other)
+    self * (other**-1)
+  end
+
   def **(other)
-    other = Value.new(other) unless other.is_a?(Value)
-    Value.new(@data**other.data, [self], [other * (data**(other - 1))])
+    Value.new(@data**other, [self], [other * (@data**(other - 1))])
   end
 
   def log
@@ -94,11 +101,18 @@ class Model
   private
 
   def linear_transformation(vector, weights_matrix)
-    weights_matrix.each do |row|
+    weights_matrix.map do |row|
       row.zip(vector).sum(Value.new(0.0)) do |weight, input_value|
         weight * input_value
       end
     end
+  end
+
+  def softmax(logits)
+    max_val = logits.max_by(&:data).data
+    exps = logits.map { |val| (val - max_val).exp }
+    total = exps.sum(Value.new(0.0))
+    exps.map { |exp| exp / total }
   end
 
   def matrix(n_output_features, n_input_features, standard_deviation: 0.08)
