@@ -1,11 +1,10 @@
-rand(42)
 input = File.read('input.txt')
 docs = input.lines.map(&:chomp).shuffle
 
 class Tokenizer
   def initialize(text)
-    @uniq_chars = text.to_set
-    @bos = text.length
+    @uniq_chars = text.chars.to_set
+    @bos = @uniq_chars.length
   end
 
   def vocab_size
@@ -76,31 +75,47 @@ class Value
   end
 end
 
-a = Value.new(2.0)
-b = Value.new(3.0)
-c = a * b
-L = c + a
-
-L.backwards
-p a
-p b
-
-def matrix(n_output_features, n_input_features, random:, standard_deviation: 0.8)
-  Array.new(n_output_features) do
-    Array.new(n_input_features) { Value.new(random.gauss(0.0, standard_deviation)) }
-  end
-end
-
 class Model
-  def initialize(tokenizer:, n_layer: 1, n_embed: 16, block_size: 16, n_head: 4)
+  def initialize(tokenizer:, random: Random.new(42), n_layer: 1, n_embed: 16, block_size: 16,
+                 n_head: 4)
+    @random = random
+    @vocab_size = tokenizer.vocab_size
     @n_layer = n_layer
     @n_embed = n_embed
     @block_size = block_size
     @n_head = n_head
-
     @head_dim = @n_embed / @n_head
-    @wte = matrix(tokenizer, @n_embed) # token embedding table
+
+    @wte = matrix(@vocab_size, @n_embed) # token embedding table
     @wpe = matrix(@block_size, @n_embed) # position embedding table
     @lm_head = matrix(@vocab_size, @n_embed) # project hidden state to next token logits
   end
+
+  private
+
+  def linear_transformation(vector, weights_matrix)
+    weights_matrix.each do |row|
+      row.zip(vector).sum(Value.new(0.0)) do |weight, input_value|
+        weight * input_value
+      end
+    end
+  end
+
+  def matrix(n_output_features, n_input_features, standard_deviation: 0.08)
+    Array.new(n_output_features) do
+      Array.new(n_input_features) { Value.new(gaussian(standard_deviation: standard_deviation)) }
+    end
+  end
+
+  def gaussian(mean: 0.0, standard_deviation: 1.0)
+    u1 = 1.0 - @random.rand
+    u2 = @random.rand
+
+    standard_normal = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math::PI * u2)
+
+    mean + (standard_deviation * standard_normal)
+  end
 end
+
+tokenizer = Tokenizer.new(input)
+model = Model.new(tokenizer: tokenizer)
