@@ -57,6 +57,10 @@ class Value
     Value.new([0, @data].max, [self], [@data.positive? ? 1.0 : 0.0])
   end
 
+  def coerce(other)
+    [Value.new(other), self]
+  end
+
   def backwards
     topo = []
     visited = Set.new
@@ -98,11 +102,18 @@ class Model
     @lm_head = matrix(@vocab_size, @n_embed) # project hidden state to next token logits
   end
 
+  def gpt(token_id, pos_id, keys, values)
+    token_embedding = @wte[token_id]
+    position_embedding = @wpe[pos_id]
+    x = token_embedding.zip(position_embedding).map { |token, position| token + position }
+    x = root_mean_square_normalization(x)
+  end
+
   private
 
   def linear_transformation(vector, weights_matrix)
     weights_matrix.map do |row|
-      row.zip(vector).sum(Value.new(0.0)) do |weight, input_value|
+      row.zip(vector).sum do |weight, input_value|
         weight * input_value
       end
     end
@@ -111,8 +122,15 @@ class Model
   def softmax(logits)
     max_val = logits.max_by(&:data).data
     exps = logits.map { |val| (val - max_val).exp }
-    total = exps.sum(Value.new(0.0))
+    total = exps.sum
     exps.map { |exp| exp / total }
+  end
+
+  def root_mean_square_normalization(vector)
+    mean_square = vector.sum { |value| value**2 } / vector.length
+    scale = (mean_square + 1e-5)**-0.5
+
+    vector.map { |value| value * scale }
   end
 
   def matrix(n_output_features, n_input_features, standard_deviation: 0.08)
