@@ -86,6 +86,15 @@ class Value
   end
 end
 
+Layer = Data.define(
+  :attn_wq,
+  :attn_wk,
+  :attn_wv,
+  :attn_wo,
+  :mlp_fc1,
+  :mlp_fc2
+)
+
 class Model
   def initialize(tokenizer:, random: Random.new(42), n_layer: 1, n_embed: 16, block_size: 16,
                  n_head: 4)
@@ -100,6 +109,15 @@ class Model
     @wte = matrix(@vocab_size, @n_embed) # token embedding table
     @wpe = matrix(@block_size, @n_embed) # position embedding table
     @lm_head = matrix(@vocab_size, @n_embed) # project hidden state to next token logits
+
+    @layers = Array.new(n_layer) do
+      Layer.new(attn_wq: matrix(n_embed, n_embed),
+                attn_wk: matrix(n_embed, n_embed),
+                attn_wv: matrix(n_embed, n_embed),
+                attn_wo: matrix(n_embed, n_embed),
+                mlp_fc1: matrix(4 * n_embed, n_embed),
+                mlp_fc2: matrix(n_embed, 4 * n_embed))
+    end
   end
 
   def gpt(token_id, pos_id, keys, values)
@@ -107,6 +125,8 @@ class Model
     position_embedding = @wpe[pos_id]
     x = token_embedding.zip(position_embedding).map { |token, position| token + position }
     x = root_mean_square_normalization(x)
+
+    # q = linear_transformation(x,
   end
 
   private
