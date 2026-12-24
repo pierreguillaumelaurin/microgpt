@@ -125,8 +125,48 @@ class Model
     position_embedding = @wpe[pos_id]
     x = token_embedding.zip(position_embedding).map { |token, position| token + position }
     x = root_mean_square_normalization(x)
+    @layers.each_with_index do |layer, layer_index|
+      # Multi head attention block
+      x_residual = x
+      x = root_mean_square_normalization(x)
+      q = linear_transformation(x, layer.attn_wq)
+      k = linear_transformation(x, layer.attn_wk)
+      v = linear_transformation(x, layer.attn_wv)
+      keys[layer_index] << k
+      values[layer_index] << v
 
-    # q = linear_transformation(x,
+      x_attention = @n_head.times.flat_map do |head|
+        offset = head * @head_dim
+        head_query = q.slice(offset, @head_dim)
+        head_keys = keys[layer_index].map { |key| key.slice(offset, @head_dim) }
+        head_values = values[layer_index].map { |value| value.slice(offset, @head_dim) }
+
+        attention_logits = head_keys.map do |key|
+          head_query.zip(key).sum do |qj, kj|
+            qj * kj
+          end / Math.sqrt(@head_dim)
+        end
+
+        attention_weights = softmax(attention_logits)
+
+        Array.new(@head_dim) do |j|
+          head_values.zip(attention_weights).sum { |value, weight| value[j] * weight }
+        end
+      end
+
+      x = linear_transformation(x_attention, layer.attn_wo)
+      x = x.zip(x_residual).map { |a, b| a + b }
+
+      # MLP block
+      x_residual = x
+      x = root_mean_square_normalization(x)
+      x = linear_transformation(x, layer.mlp_fc1)
+      x = x.map(&:relu)
+      x = linear_transformation(x, layer.mlp_fc2)
+      x = x.zip(x_residual).map { |a, b| a + b }
+    end
+
+    linear_transformation(x, @lm_head)
   end
 
   private
