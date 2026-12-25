@@ -2,8 +2,10 @@ input = File.read('input.txt')
 docs = input.lines.map(&:chomp).shuffle
 
 class Tokenizer
+  attr_reader :bos, :uniq_chars
+
   def initialize(text)
-    @uniq_chars = text.chars.to_set
+    @uniq_chars = text.chars.uniq
     @bos = @uniq_chars.length
   end
 
@@ -13,8 +15,8 @@ class Tokenizer
 end
 
 class Value
-  attr_reader :children, :data, :local_grads
-  attr_accessor :grad
+  attr_reader :children, :local_grads
+  attr_accessor :grad, :data
 
   def initialize(data, children = [], local_grads = [])
     @data = data
@@ -61,7 +63,7 @@ class Value
     [Value.new(other), self]
   end
 
-  def backwards
+  def backward
     topo = []
     visited = Set.new
     topological_order = lambda do |value|
@@ -96,6 +98,8 @@ Layer = Data.define(
 )
 
 class Model
+  attr_reader :block_size, :random
+
   def initialize(tokenizer:, random: Random.new(42), n_layer: 1, n_embed: 16, block_size: 16,
                  n_head: 4)
     @random = random
@@ -118,6 +122,16 @@ class Model
                 mlp_fc1: matrix(4 * n_embed, n_embed),
                 mlp_fc2: matrix(n_embed, 4 * n_embed))
     end
+  end
+
+  def params
+    layer_weights = @layers.map { |layer| layer.to_h.values }
+
+    [@wte, @wpe, @lm_head, layer_weights].flatten
+  end
+
+  def n_layers
+    @layers.length
   end
 
   def gpt(token_id, pos_id, keys, values)
@@ -169,6 +183,13 @@ class Model
     linear_transformation(x, @lm_head)
   end
 
+  def softmax(logits)
+    max_val = logits.max_by(&:data).data
+    exps = logits.map { |val| (val - max_val).exp }
+    total = exps.sum
+    exps.map { |exp| exp / total }
+  end
+
   private
 
   def linear_transformation(vector, weights_matrix)
@@ -177,13 +198,6 @@ class Model
         weight * input_value
       end
     end
-  end
-
-  def softmax(logits)
-    max_val = logits.max_by(&:data).data
-    exps = logits.map { |val| (val - max_val).exp }
-    total = exps.sum
-    exps.map { |exp| exp / total }
   end
 
   def root_mean_square_normalization(vector)
@@ -209,5 +223,75 @@ class Model
   end
 end
 
-tokenizer = Tokenizer.new(input)
+tokenizer = Tokenizer.new(docs.join)
 model = Model.new(tokenizer: tokenizer)
+
+learning_rate = 0.01
+beta1 = 0.85
+beta2 = 0.99
+epsilon_adam = 1e-8
+
+params = model.params
+first_moment_buffer = [0.0] * params.length
+second_moment_buffer = [0.0] * params.length
+
+steps = 1000
+steps.times do |step|
+  doc = docs[step % docs.length]
+  tokens = [tokenizer.bos] + doc.each_char.map do |ch|
+    tokenizer.uniq_chars.index(ch)
+  end + [tokenizer.bos]
+  sequence_length = [model.block_size, tokens.length - 1].min
+
+  # Build the computation graph all the way to the loss
+  key = Array.new(model.n_layers) { [] }
+  value = Array.new(model.n_layers) { [] }
+  losses = []
+
+  sequence_length.times do |pos_id|
+    token_id = tokens[pos_id]
+    target_id = tokens[pos_id + 1]
+    logits = model.gpt(token_id, pos_id, key, value)
+    probabilities = model.softmax(logits)
+    loss_target = probabilities[target_id].log * -1
+    losses << loss_target
+  end
+  loss = losses.sum / sequence_length
+  loss.backward
+
+  # Adam optimizer update: update the model parameters based on the corresponding gradients
+  linear_learning_rate_decay = learning_rate * (1 - step.fdiv(steps))
+
+  params.each_with_index do |param, i|
+    first_moment_buffer[i] = (beta1 * first_moment_buffer[i]) + ((1 - beta1) * param.grad)
+    second_moment_buffer[i] = (beta2 * second_moment_buffer[i]) + ((1 - beta2) * (param.grad**2))
+    m_hat = first_moment_buffer[i] / (1 - (beta1**(step + 1)))
+    v_hat = second_moment_buffer[i] / (1 - (beta2**(step + 1)))
+    param.data -= linear_learning_rate_decay * m_hat / (Math.sqrt(v_hat) + epsilon_adam)
+    param.grad = 0
+  end
+end
+
+# Inference
+temperature = 0.9
+puts "\n ---- inference (new, hallucinated names) ----"
+
+20.times do |sample_idx|
+  key = Array.new(model.n_layers) { [] }
+  value = Array.new(model.n_layers) { [] }
+  token_id = tokenizer.bos
+  sample = []
+  model.block_size.times do |pos_id|
+    logits = model.gpt(token_id, pos_id, key, value)
+    probabilities = model.softmax(logits.map { |logit| logit / temperature })
+    random = model.random.rand
+    token_id = probabilities.find_index do |p|
+      (random -= p.data).negative?
+    end || (probabilities.length - 1)
+
+    break if token_id == tokenizer.bos
+
+    sample << tokenizer.uniq_chars[token_id]
+  end
+  puts "Sample #{sample_idx + 1}: #{sample.join}"
+end
